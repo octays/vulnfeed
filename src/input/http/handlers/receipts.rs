@@ -426,7 +426,7 @@ pub async fn deliver_task(
     let row = orm.query_one(Statement::from_sql_and_values(DatabaseBackend::Sqlite,"SELECT t.case_id,t.version,c.source_type,c.source_id FROM receipt_task t JOIN receipt_case c ON c.id=t.case_id WHERE t.id=? AND c.status='open'",[id.into()])).await.map_err(orm_error)?.ok_or_else(|| ApiError::BadRequest("确认任务不存在或已关闭".into()))?;
     let case_id: i64 = row.try_get("", "case_id").map_err(orm_error)?;
     let version: i64 = row.try_get("", "version").map_err(orm_error)?;
-    let chats = orm.query_all(Statement::from_sql_and_values(DatabaseBackend::Sqlite,"SELECT c.chat_id,c.stacks,c.mention_open_ids,app.app_id,app.app_secret,app.tenant_key FROM feishu_chat c JOIN feishu_app app ON app.id=c.app_id AND app.enabled=1 WHERE c.enabled=1 ORDER BY c.id",[])).await.map_err(orm_error)?;
+    let chats = orm.query_all(Statement::from_sql_and_values(DatabaseBackend::Sqlite,"SELECT c.chat_id,c.stacks,c.mention_open_ids,c.mention_names,app.app_id,app.app_secret,app.tenant_key FROM feishu_chat c JOIN feishu_app app ON app.id=c.app_id AND app.enabled=1 WHERE c.enabled=1 ORDER BY c.id",[])).await.map_err(orm_error)?;
     if chats.is_empty() {
         return Err(ApiError::BadRequest("没有启用的接收群".into()));
     }
@@ -448,8 +448,7 @@ pub async fn deliver_task(
         .and_then(|row| row.try_get::<String>("", "stacks").ok())
         .unwrap_or_default();
     let card = submitted_card(&orm, id).await.map_err(orm_error)?;
-    // 回执固定 @ 三维度负责人；only when no owner is configured yet does the
-    // chat-level mention list apply.
+    // Include group-specific recipients alongside dimension owners.
     let dimension_mentions: String = orm
         .query_all(Statement::from_string(
             DatabaseBackend::Sqlite,
@@ -465,14 +464,14 @@ pub async fn deliver_task(
     let mut failed = Vec::new();
     for group in chats {
         let chat: String = group.try_get("", "chat_id").map_err(orm_error)?;
-        let mentions: String = if dimension_mentions.is_empty() {
-            group
-                .try_get::<String>("", "mention_open_ids")
-                .unwrap_or_default()
-        } else {
-            dimension_mentions.clone()
-        };
-        let chat_card = crate::output::feishu_receipts::with_mentions(&card, &mentions);
+        let configured = group
+            .try_get::<String>("", "mention_open_ids")
+            .unwrap_or_default();
+        let mentions =
+            crate::output::feishu_receipts::merge_mentions(&dimension_mentions, &configured);
+        let names: String = group.try_get("", "mention_names").unwrap_or_default();
+        let chat_card =
+            crate::output::feishu_receipts::with_named_mentions(&card, &mentions, &names);
         let chat_stacks: String = group.try_get("", "stacks").map_err(orm_error)?;
         if !crate::output::stacks::stacks_allow(&chat_stacks, &item_stacks) {
             log::info!("chat {chat} not subscribed to stacks '{item_stacks}'; skipped");
@@ -761,7 +760,7 @@ pub async fn list_dimensions<S: VulnService + Send + Sync + 'static>(
 ) -> Result<Json<Value>, ApiError> {
     let rows = DimensionRow::find_by_statement(Statement::from_string(
         DatabaseBackend::Sqlite,
-        "SELECT id,slug,name,owner_name,owner_open_id,enabled,sort FROM receipt_dimension ORDER BY sort,id",
+        "SELECT id,slug,name,owner_name,owner_open_id,enabled,sort FROM receipt_dimension WHERE deleted=0 ORDER BY sort,id",
     ))
     .all(&state.db.orm())
     .await
@@ -777,6 +776,98 @@ pub struct DimensionUpdateRequest {
     enabled: bool,
 }
 
+fn validate_dimension(body: &DimensionUpdateRequest) -> Result<(), ApiError> {
+    let owner = body.owner_open_id.trim();
+    if body.name.trim().is_empty()
+        || body.name.chars().count() > 40
+        || body.owner_name.chars().count() > 40
+        || owner.len() > 100
+        || (!owner.is_empty() && !owner.starts_with("ou_"))
+    {
+        return Err(ApiError::BadRequest("维度名称或负责人 Open ID 无效".into()));
+    }
+    Ok(())
+}
+
+async fn refresh_dimension_tasks(tx: &sea_orm::DatabaseTransaction) -> Result<(), ApiError> {
+    let rows = tx.query_all(Statement::from_string(DatabaseBackend::Sqlite,
+        "SELECT t.id FROM receipt_task t JOIN receipt_case c ON c.id=t.case_id WHERE c.status='open'"))
+        .await.map_err(orm_error)?;
+    for row in rows {
+        let id: i64 = row.try_get("", "id").map_err(orm_error)?;
+        receipts::recompute_task(tx, id)
+            .await
+            .map_err(|e| ApiError::InternalServerError(e.to_string()))?;
+        tx.execute(Statement::from_sql_and_values(DatabaseBackend::Sqlite,
+            "INSERT INTO receipt_card_refresh(task_id) VALUES(?) ON CONFLICT(task_id) DO UPDATE SET revision=revision+1,last_error=''", [id.into()]))
+            .await.map_err(orm_error)?;
+    }
+    Ok(())
+}
+
+#[handler]
+pub async fn create_dimension<S: VulnService + Send + Sync + 'static>(
+    state: Data<&Ctx<S>>,
+    req: &Request,
+    Json(body): Json<DimensionUpdateRequest>,
+) -> Result<Json<Value>, ApiError> {
+    req.data::<ExtensionData>()
+        .ok_or_else(|| ApiError::Unauthorized("未登录".into()))?;
+    validate_dimension(&body)?;
+    let tx = crate::output::db::sqlite::begin_write(&state.db.orm())
+        .await
+        .map_err(orm_error)?;
+    let result = tx.execute(Statement::from_sql_and_values(DatabaseBackend::Sqlite,
+        "INSERT INTO receipt_dimension(slug,name,owner_name,owner_open_id,enabled,sort) VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(sort),0)+1 FROM receipt_dimension))",
+        vec![uuid::Uuid::new_v4().to_string().into(), body.name.trim().into(), body.owner_name.trim().into(), body.owner_open_id.trim().into(), body.enabled.into()])).await.map_err(orm_error)?;
+    refresh_dimension_tasks(&tx).await?;
+    tx.commit().await.map_err(orm_error)?;
+    Ok(Json(json!({"id": result.last_insert_id()})))
+}
+
+#[handler]
+pub async fn delete_dimension<S: VulnService + Send + Sync + 'static>(
+    state: Data<&Ctx<S>>,
+    req: &Request,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    req.data::<ExtensionData>()
+        .ok_or_else(|| ApiError::Unauthorized("未登录".into()))?;
+    let tx = crate::output::db::sqlite::begin_write(&state.db.orm())
+        .await
+        .map_err(orm_error)?;
+    let result = tx
+        .execute(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "UPDATE receipt_dimension SET deleted=1,enabled=0 WHERE id=? AND deleted=0",
+            [id.into()],
+        ))
+        .await
+        .map_err(orm_error)?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::BadRequest("维度不存在".into()));
+    }
+    ensure_enabled_dimension(&tx).await?;
+    refresh_dimension_tasks(&tx).await?;
+    tx.commit().await.map_err(orm_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn ensure_enabled_dimension(tx: &sea_orm::DatabaseTransaction) -> Result<(), ApiError> {
+    let row = tx
+        .query_one(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT COUNT(*) AS n FROM receipt_dimension WHERE enabled=1 AND deleted=0",
+        ))
+        .await
+        .map_err(orm_error)?
+        .ok_or_else(|| ApiError::InternalServerError("无法读取维度配置".into()))?;
+    if row.try_get::<i64>("", "n").map_err(orm_error)? == 0 {
+        return Err(ApiError::BadRequest("请至少保留一个启用的回执维度".into()));
+    }
+    Ok(())
+}
+
 #[handler]
 pub async fn update_dimension<S: VulnService + Send + Sync + 'static>(
     state: Data<&Ctx<S>>,
@@ -786,20 +877,15 @@ pub async fn update_dimension<S: VulnService + Send + Sync + 'static>(
 ) -> Result<StatusCode, ApiError> {
     req.data::<ExtensionData>()
         .ok_or_else(|| ApiError::Unauthorized("未登录".into()))?;
+    validate_dimension(&body)?;
     let owner_open_id = body.owner_open_id.trim().to_owned();
-    if body.name.trim().is_empty()
-        || body.name.chars().count() > 40
-        || body.owner_name.chars().count() > 40
-        || (!owner_open_id.is_empty() && !owner_open_id.starts_with("ou_"))
-    {
-        return Err(ApiError::BadRequest("维度名称或负责人 Open ID 无效".into()));
-    }
-    let result = state
-        .db
-        .orm()
+    let tx = crate::output::db::sqlite::begin_write(&state.db.orm())
+        .await
+        .map_err(orm_error)?;
+    let result = tx
         .execute(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "UPDATE receipt_dimension SET name=?,owner_name=?,owner_open_id=?,enabled=? WHERE id=?",
+            "UPDATE receipt_dimension SET name=?,owner_name=?,owner_open_id=?,enabled=? WHERE id=? AND deleted=0",
             vec![
                 body.name.trim().into(),
                 body.owner_name.trim().into(),
@@ -813,6 +899,9 @@ pub async fn update_dimension<S: VulnService + Send + Sync + 'static>(
     if result.rows_affected() == 0 {
         return Err(ApiError::BadRequest("维度不存在".into()));
     }
+    ensure_enabled_dimension(&tx).await?;
+    refresh_dimension_tasks(&tx).await?;
+    tx.commit().await.map_err(orm_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

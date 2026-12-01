@@ -1,4 +1,5 @@
 pub mod account;
+pub mod feishu_bot;
 pub mod feishu_bridge;
 pub mod login;
 pub mod plugin;

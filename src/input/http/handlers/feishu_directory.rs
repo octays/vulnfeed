@@ -118,6 +118,7 @@ struct ChatRow {
     chat_id: String,
     stacks: String,
     mention_open_ids: String,
+    mention_names: String,
     enabled: bool,
 }
 #[derive(serde::Serialize, sea_orm::FromQueryResult)]
@@ -141,7 +142,7 @@ pub async fn list<S: VulnService + Send + Sync + 'static>(
     use sea_orm::FromQueryResult;
     let db = state.db.orm();
     let chats = ChatRow::find_by_statement(q(
-        "SELECT id,app_id,name,chat_id,stacks,mention_open_ids,enabled FROM feishu_chat ORDER BY id",
+        "SELECT id,app_id,name,chat_id,stacks,mention_open_ids,mention_names,enabled FROM feishu_chat ORDER BY id",
         vec![],
     ))
     .all(&db)
@@ -175,6 +176,8 @@ pub struct UpdateRequest {
     stacks: Option<String>,
     #[serde(default)]
     mention_open_ids: Option<String>,
+    #[serde(default)]
+    mention_names: Option<std::collections::BTreeMap<String, String>>,
 }
 #[handler]
 pub async fn update<S: VulnService + Send + Sync + 'static>(
@@ -199,10 +202,33 @@ pub async fn update<S: VulnService + Send + Sync + 'static>(
             && body.open_id.is_none()
             && body.stacks.is_none()
             && body.mention_open_ids.is_none()
+            && body.mention_names.is_none()
     {
         return Err(ApiError::BadRequest("配置无效".into()));
     }
     let db = state.db.orm();
+    if let Some(names) = body.mention_names {
+        if kind != "chats"
+            || names.len() > 100
+            || names.iter().any(|(id, name)| {
+                !valid_open_id(id) || name.trim().is_empty() || name.chars().count() > 80
+            })
+        {
+            return Err(ApiError::BadRequest("智能体名称或 Open ID 无效".into()));
+        }
+        let value = serde_json::to_string(&names)
+            .map_err(|_| ApiError::BadRequest("智能体名称无效".into()))?;
+        let result = db
+            .execute(q(
+                "UPDATE feishu_chat SET mention_names=? WHERE id=?",
+                vec![value.into(), id.into()],
+            ))
+            .await
+            .map_err(err)?;
+        if result.rows_affected() == 0 {
+            return Err(ApiError::BadRequest("记录不存在".into()));
+        }
+    }
     if let Some(open_id) = body.open_id {
         let result = db
             .execute(q(

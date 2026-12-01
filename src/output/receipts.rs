@@ -62,7 +62,7 @@ pub fn status_label(status: &str) -> &'static str {
         "affected" => "有影响",
         "investigating" => "待排查",
         "in_progress" => "部分确认",
-        "done" => "三维度齐备",
+        "done" => "全部维度已确认",
         "awaiting_verification" => "待验证",
         "verified" => "已验证",
         _ => "待确认",
@@ -392,7 +392,7 @@ pub async fn delete_own_response(
 
 /// Task status from dimension completion: done only when every enabled
 /// dimension has a completed receipt (三维度齐备才可关闭).
-async fn recompute_task(
+pub(crate) async fn recompute_task(
     tx: &sea_orm::DatabaseTransaction,
     task_id: i64,
 ) -> Result<(), ReceiptError> {

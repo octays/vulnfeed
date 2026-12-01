@@ -7,8 +7,8 @@ const legacyStatuses = { investigating: '待排查', unaffected: '无影响', af
 
 export default function IndividualResponses({ responses, dimensions, open, run, refresh }) {
   const [draft, setDraft] = useState(null)
-  if (!responses.length) return <p className="text-sm text-gray-500">暂无回执</p>
-  return <div className="space-y-2">{responses.map(r => <div key={r.id} className="p-3 bg-gray-50 rounded text-sm">
+  if (!responses.length) return <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-5 text-center text-sm text-slate-500">暂无回执，等待各维度提交确认</p>
+  return <div className="space-y-2">{responses.map(r => <div key={r.id} className="p-4 bg-slate-50 border border-slate-100 rounded-xl text-sm">
     {draft?.id === r.id ? <div className="space-y-2">
       <div className="grid gap-2 md:grid-cols-2">
         <input className={input} aria-label="提交人" value={draft.display_name} onChange={e=>setDraft({...draft,display_name:e.target.value})}/>

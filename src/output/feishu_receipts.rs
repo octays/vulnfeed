@@ -297,18 +297,40 @@ pub fn confirmation_card(
 /// Clone a card and prepend a mention line (`<at>` tags render as blue @name
 /// in Feishu). Used per chat so each group @s its own configured people.
 pub fn with_mentions(card: &Value, mention_open_ids: &str) -> Value {
+    with_named_mentions(card, mention_open_ids, "{}")
+}
+
+pub fn with_named_mentions(card: &Value, mention_open_ids: &str, names_json: &str) -> Value {
     let mut card = card.clone();
+    let names: std::collections::HashMap<String, String> =
+        serde_json::from_str(names_json).unwrap_or_default();
     let ids: Vec<&str> = mention_open_ids
         .split(',')
         .map(str::trim)
-        .filter(|id| id.starts_with("ou_"))
+        .filter(|id| {
+            id.starts_with("ou_") && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
         .collect();
     if ids.is_empty() {
         return card;
     }
     let line = ids
         .iter()
-        .map(|id| format!("<at user_id=\"{id}\"></at>"))
+        .map(|id| {
+            let label = names
+                .get(*id)
+                .map(|s| {
+                    s.chars()
+                        .filter(|c| !c.is_control())
+                        .take(80)
+                        .collect::<String>()
+                })
+                .unwrap_or_default()
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            format!("<at user_id=\"{id}\">{label}</at>")
+        })
         .chain(std::iter::once("请关注本条影响确认".to_owned()))
         .collect::<Vec<_>>()
         .join(" ");
@@ -316,6 +338,20 @@ pub fn with_mentions(card: &Value, mention_open_ids: &str) -> Value {
         elements.insert(0, json!({"tag": "markdown", "content": line}));
     }
     card
+}
+
+/// Preserve both the dimension owners and this group's configured mentions.
+pub fn merge_mentions(owners: &str, group: &str) -> String {
+    let mut ids = Vec::new();
+    for id in owners.split(',').chain(group.split(',')).map(str::trim) {
+        if id.starts_with("ou_")
+            && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    ids.join(",")
 }
 
 /// Build the shared-card view from committed state, never from untrusted form values.
@@ -725,6 +761,16 @@ mod tests {
         assert!(content.contains("<at user_id=\"ou_b\"></at>"));
         assert!(!content.contains("bad-id"));
         assert_eq!(with_mentions(&card, "").to_string(), card.to_string());
+        let combined = merge_mentions("ou_owner,ou_shared", "ou_agent,ou_shared,ou_bad\"evil");
+        assert_eq!(combined, "ou_owner,ou_shared,ou_agent");
+        let both = with_mentions(&card, &combined).to_string();
+        assert!(both.contains("ou_owner") && both.contains("ou_agent"));
+        assert!(!both.contains("ou_bad"));
+        let named = with_named_mentions(&card, "ou_agent", r#"{"ou_agent":"Novo漏洞分析助手"}"#)
+            .to_string();
+        assert!(named.contains("Novo漏洞分析助手"));
+        let escaped = with_named_mentions(&card, "ou_agent", r#"{"ou_agent":"<bot>"}"#).to_string();
+        assert!(escaped.contains("&lt;bot&gt;"));
     }
 
     #[test]

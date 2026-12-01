@@ -18,6 +18,10 @@ function SubHead({ title, hint }) {
 
 export default function FeishuDirectory() {
   const [apps, setApps] = useState([])
+  const [botAdmins, setBotAdmins] = useState([])
+  const [botAdmin, setBotAdmin] = useState({ app_id: '', open_id: '' })
+  async function refreshBotAdmins() { const r = await api.get('/feishu/command-admins'); setBotAdmins(r.data.data || []) }
+  useEffect(() => { refreshBotAdmins().catch(() => setError('获取机器人管理员失败')) }, [])
   const [data, setData] = useState({ chats: [], groups: [] })
   const [app, setApp] = useState({ name: '', app_id: '', app_secret: '', tenant_key: '' })
   const [chat, setChat] = useState({ app_id: '', name: '', chat_id: '', stacks: [] })
@@ -29,6 +33,7 @@ export default function FeishuDirectory() {
   const [members, setMembers] = useState(null)
   const [dims, setDims] = useState([])
   const [dimDraft, setDimDraft] = useState(null)
+  const [newDim, setNewDim] = useState({ name: '', owner_name: '', owner_open_id: '', enabled: true })
   async function refreshDims() { const r = await api.get('/receipts/dimensions'); setDims(r.data.data || []) }
   async function runDim(fn) { setBusy(true); setError(''); try { await fn(); await refreshDims() } catch (e) { setError(e.response?.data?.data?.message || '操作失败') } finally { setBusy(false) } }
   useEffect(() => { refreshDims().catch(() => {}) }, [])
@@ -78,6 +83,9 @@ export default function FeishuDirectory() {
     return contacts.find(p => p.open_id === id)?.name || extraNames[id]
   }
   const [mentionDraft, setMentionDraft] = useState(null)
+  const [agentIds, setAgentIds] = useState({})
+  const [agentNames, setAgentNames] = useState({})
+  const mentionNames = chat => { try { const value = JSON.parse(chat.mention_names || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {} } catch (_) { return {} } }
   async function resolveOpenId(value) {
     const openId = (value || '').trim()
     setMentionDraft(d => ({ ...d, openId, resolved: null, error: '' }))
@@ -99,20 +107,34 @@ export default function FeishuDirectory() {
     </form>
     {apps.map(a => <p key={a.id} className="text-sm">{a.name}（{a.app_id}）— {a.enabled ? '启用' : '停用'} <button className={link} onClick={() => run(() => api.put(`/receipts/apps/${a.id}`, { ...a, enabled: !a.enabled }))}>{a.enabled ? '停用' : '启用'}</button> <button className={link} onClick={() => { const name = window.prompt('应用名称', a.name); if (name) run(() => api.put(`/receipts/apps/${a.id}`, { ...a, name })) }}>改名</button> <button className={link} onClick={() => { const secret = window.prompt('输入新 App Secret'); if (secret) run(() => api.put(`/receipts/apps/${a.id}`, { ...a, app_secret:secret })) }}>更换密钥</button></p>)}
 
+    <SubHead title="机器人命令管理员" hint="群内查询向已启用接收群开放；发起确认和催办仅允许本应用配置的管理员操作。" />
+    <form className="grid gap-2 md:grid-cols-3" onSubmit={e => { e.preventDefault(); runDim(async () => { await api.post('/feishu/command-admins', botAdmin); await refreshBotAdmins(); setBotAdmin({ app_id: '', open_id: '' }) }) }}>
+      <select className={input} required value={botAdmin.app_id} onChange={e => setBotAdmin({ ...botAdmin, app_id: e.target.value })}><option value="">选择应用</option>{apps.filter(a => a.enabled).map(a => <option key={a.id} value={a.app_id}>{a.name}</option>)}</select>
+      <PeoplePicker contacts={searchableContacts} value={{ open_id: botAdmin.open_id }} onChange={person => setBotAdmin({ ...botAdmin, open_id: person.open_id })} placeholder="选择该应用下的管理员" />
+      <button className={button} disabled={busy || !botAdmin.open_id}>添加管理员</button>
+    </form>
+    {botAdmins.map(a => <div key={`${a.app_id}:${a.open_id}`} className={card + ' flex justify-between text-sm'}><span>{apps.find(app => app.app_id === a.app_id)?.name || a.app_id} · {a.open_id}</span><button className="text-red-700 hover:underline" onClick={() => runDim(async () => { await api.delete('/feishu/command-admins', { data: a }); await refreshBotAdmins() })}>移除</button></div>)}
+
     <SubHead title="接收群" hint="确认卡片发送到所有启用的群；可按技术栈订阅过滤" />
     <form className="grid gap-2 md:grid-cols-4" onSubmit={e => { e.preventDefault(); run(async () => { await api.post('/receipts/directory/chats', { ...chat, stacks: (chat.stacks || []).join(','), app_id:Number(chat.app_id) }); setChat({ ...chat, name:'', chat_id:'', stacks: [] }) }) }}><select className={input} required value={chat.app_id} onChange={e => setChat({ ...chat, app_id:e.target.value })}><option value="">选择应用</option>{options(apps.filter(a=>a.enabled), a=>a.name)}</select><input className={input} placeholder="群名称" required value={chat.name} onChange={e=>setChat({...chat,name:e.target.value})}/><input className={input} placeholder="群 Chat ID（oc_）" required value={chat.chat_id} onChange={e=>setChat({...chat,chat_id:e.target.value})}/><div className="sm:col-span-4 flex flex-wrap gap-3 items-center"><span className="text-sm text-gray-600">订阅：</span>{stacks.map(t => <label key={t.slug} className="inline-flex items-center gap-1 text-sm"><input type="checkbox" checked={(chat.stacks||[]).includes(t.slug)} onChange={e=>setChat({...chat, stacks: e.target.checked?[...(chat.stacks||[]),t.slug]:(chat.stacks||[]).filter(s=>s!==t.slug)})}/>{t.name}</label>)}{stacks.length===0&&<span className="text-xs text-gray-400">先配置技术栈</span>}</div>
 <button className={button} disabled={busy}>添加群</button></form>
     {data.chats.map(c => <div key={c.id} className={card}>
       <p className="text-sm">{c.name}（{c.chat_id} · {apps.find(a=>a.id===c.app_id)?.name}）— {c.enabled ? '启用' : '停用'} <button className={link} onClick={()=>run(()=>api.put(`/receipts/directory/chats/${c.id}`,{enabled:!c.enabled}))}>{c.enabled?'停用':'启用'}</button> <button className={link} onClick={()=>{const name=window.prompt('群名称',c.name);if(name)run(()=>api.put(`/receipts/directory/chats/${c.id}`,{name}))}}>改名</button></p>
       <p className="mt-1 text-xs text-gray-500">订阅：{c.stacks ? c.stacks.split(',').join('、') : '（全部）'}</p>
-      <p className="text-xs text-gray-500">@ 提醒：{(c.mention_open_ids || '').split(',').filter(Boolean).map(id => personName(id) || id).join('、') || '（无）'}</p>
+      <p className="text-xs text-gray-500">@ 提醒：{(c.mention_open_ids || '').split(',').filter(Boolean).map(id => mentionNames(c)[id] || personName(id) || id).join('、') || '（无）'}</p>
+      <form className="mt-3 flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); const id = (agentIds[c.id] || '').trim(); const name = (agentNames[c.id] || '').trim(); if (!/^ou_[A-Za-z0-9_]+$/.test(id) || !name) { setError('请填写智能体名称和有效的 Open ID（ou_ 开头）'); return }; run(async () => { const existing = (c.mention_open_ids || '').split(',').filter(Boolean); await api.put(`/receipts/directory/chats/${c.id}`, { mention_open_ids: [...new Set([...existing, id])].join(','), mention_names: { ...mentionNames(c), [id]: name } }); setAgentIds(prev => ({ ...prev, [c.id]: '' })); setAgentNames(prev => ({ ...prev, [c.id]: '' })) }) }}>
+        <input aria-label={`${c.name} 智能体名称`} className={input + ' max-w-xs'} placeholder="智能体名称" maxLength={80} value={agentNames[c.id] || ''} onChange={e => setAgentNames({ ...agentNames, [c.id]: e.target.value })} />
+        <input aria-label={`${c.name} 智能体 Open ID`} className={input + ' max-w-sm'} placeholder="智能体 Open ID（ou_）" value={agentIds[c.id] || ''} onChange={e => setAgentIds({ ...agentIds, [c.id]: e.target.value })} />
+        <button className={button} disabled={busy || !(agentIds[c.id] || '').trim() || !(agentNames[c.id] || '').trim()}>添加或更新智能体</button>
+      </form>
+      <p className="mt-1 text-xs text-gray-500">发确认卡片时会同时 @ 已配置的智能体和维度负责人；智能体是否执行取决于其接收消息能力。</p>
       <div className="flex flex-wrap gap-3 mt-1">
         {/* Checkboxes cover everyone already mentioned plus receipt submitters,
             so dialog-added people can be unchecked like any other. */}
         {(() => {
           const mentioned = (c.mention_open_ids || '').split(',').filter(Boolean)
           const extra = mentioned.filter(id => !people.some(p => p.open_id === id))
-            .map(id => ({ open_id: id, name: personName(id) || id }))
+            .map(id => ({ open_id: id, name: mentionNames(c)[id] || personName(id) || id }))
           return [...people, ...extra].map(p => (
             <label key={p.open_id} className="inline-flex items-center gap-1 text-sm">
               <input type="checkbox" checked={mentioned.includes(p.open_id)} onChange={e => run(async () => {
@@ -141,7 +163,14 @@ export default function FeishuDirectory() {
       </div>
     </div>)}
 
-    <SubHead title="回执维度（三维度确认）" hint="催办私发到负责人单聊（配了 Open ID 时）；三维度全部完成回执后才能关闭确认单" />
+    <SubHead title="回执维度" hint="启用的维度全部完成回执后才能关闭确认单；调整会同步影响进行中的确认单和飞书卡片。" />
+    <form className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 space-y-3" onSubmit={e => { e.preventDefault(); runDim(async () => { await api.post('/receipts/dimensions', newDim); setNewDim({ name: '', owner_name: '', owner_open_id: '', enabled: true }) }) }}>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="text-sm font-medium text-slate-700">维度名称<input required maxLength={40} className={input + ' mt-1 bg-white'} placeholder="例如：产品研发" value={newDim.name} onChange={e => setNewDim({ ...newDim, name: e.target.value })} /></label>
+        <label className="text-sm font-medium text-slate-700">负责人（选填）<span className="block mt-1"><PeoplePicker contacts={searchableContacts} value={{ open_id: newDim.owner_open_id, name: newDim.owner_name }} onChange={p => setNewDim({ ...newDim, owner_open_id: p.open_id, owner_name: p.name })} /></span></label>
+      </div>
+      <button className={button} disabled={busy || !newDim.name.trim()}>添加维度</button>
+    </form>
     {dims.map(d => {
       if (dimDraft?.id === d.id) {
         const draft = dimDraft
@@ -173,12 +202,13 @@ export default function FeishuDirectory() {
       }
       return <div key={d.id} className={card + ' text-sm' + (d.enabled ? '' : ' opacity-60')}>
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <p><b>{d.name}</b>（{d.slug}）— 负责人：{d.owner_name || '未设置'}
+          <p><b>{d.name}</b> <span className="text-xs text-gray-500">{d.enabled ? '启用中' : '已停用'}</span> — 负责人：{d.owner_name || '未设置'}
             {d.owner_open_id && <span className="text-xs text-gray-500"> · {personName(d.owner_open_id) || d.owner_open_id}</span>}
           </p>
           <div className="flex gap-3">
             <button className={link} onClick={() => setDimDraft({ id: d.id, name: d.name, owner_name: d.owner_name, owner_open_id: d.owner_open_id })}>编辑</button>
             <button className={link} onClick={() => runDim(() => api.put(`/receipts/dimensions/${d.id}`, { name: d.name, owner_name: d.owner_name, owner_open_id: d.owner_open_id, enabled: !d.enabled }))}>{d.enabled ? '停用' : '启用'}</button>
+            <button className="text-red-700 hover:underline" onClick={() => { if (window.confirm(`删除“${d.name}”？该维度将不再参与进行中确认单的回执，已有记录会保留。`)) runDim(() => api.delete(`/receipts/dimensions/${d.id}`)) }}>删除</button>
           </div>
         </div>
       </div>

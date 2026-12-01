@@ -46,6 +46,16 @@ fn authenticate(req: &Request, config: &crate::config::settings::Config) -> Resu
 }
 
 #[handler]
+pub async fn message<S: VulnService + Send + Sync + 'static>(
+    state: Data<&Ctx<S>>,
+    req: &Request,
+    Json(event): Json<Value>,
+) -> Result<StatusCode, StatusCode> {
+    authenticate(req, &state.config)?;
+    crate::input::http::handlers::feishu_bot::receive(state.db.clone(), event).await
+}
+
+#[handler]
 pub async fn apps<S: VulnService + Send + Sync + 'static>(
     state: Data<&Ctx<S>>,
     req: &Request,

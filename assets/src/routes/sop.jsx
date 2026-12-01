@@ -36,7 +36,7 @@ export default function SopPage() {
 
   return <div className="max-w-4xl mx-auto space-y-4">
     <div className="text-center py-4">
-      <p className="text-xs text-indigo-600 font-medium tracking-wide">SOP v24 · 三维度回执规则</p>
+      <p className="text-xs text-indigo-600 font-medium tracking-wide">SOP · 影响确认规则</p>
       <h1 className="text-2xl font-bold text-gray-900 mt-1">安全漏洞处理流程速查</h1>
       <p className="text-sm text-gray-500 mt-1">哪个环节、谁、做什么、走哪条轨、多久</p>
     </div>
@@ -45,7 +45,7 @@ export default function SopPage() {
       <h2 className="text-sm font-bold text-red-800 mb-2">⚠️ 处置红线（五条不可绕过）</h2>
       <ul className="space-y-1.5 text-sm text-red-900">
         <li>• 回执统一走确认卡片表单，文本回复只是讨论、不算回执</li>
-        <li>• 回执固定 @ 三个维度负责人分发；<b>三个维度全部确认「无影响」或「已有处置流程」才能关闭确认单</b></li>
+        <li>• 回执按已启用的维度分发；<b>全部启用维度完成确认后才能关闭确认单</b></li>
         <li>• <b>回执确认只需一次</b>：记录了处置流程 + 负责人即算该维度完成，后续闭环由处置流程负责人推动</li>
         <li>• 临时缓解规则必须持久化，尤其是没有迭代跟进的自营环境</li>
         <li>• 关闭 ≠ 已修复：是否完成处置要结合资产信息和人工验证判断</li>
@@ -64,10 +64,10 @@ export default function SopPage() {
           <tbody className="divide-y divide-gray-100">
             {[
               ['1 采集推送', '平台自动（管理员维护配置）', '多源采集→去重→技术栈打标→按群订阅投递卡片', '自动确认需同步开关+新记录+披露日期当天及以后；历史手动发起'],
-              ['2 影响确认', '@ 三维度负责人', '各维度排查影响，在卡片上五选一+选处置负责人', '已确认无影响或已有处置流程的不用再 @'],
-              ['3 分轨决策', '安全人员+维度负责人', '无影响→三维度齐备后关闭；有影响→按第二节选轨', '拿不准先排查再回执，不能不回复'],
+              ['2 影响确认', '@ 各维度负责人', '各维度排查影响，在卡片上五选一+选处置负责人', '已确认无影响或已有处置流程的不用再 @'],
+              ['3 分轨决策', '安全人员+维度负责人', '无影响→全部维度确认后关闭；有影响→按第二节选轨', '拿不准先排查再回执，不能不回复'],
               ['4 处置执行', '运维轨 / 迭代轨 / 客户侧轨', '由处置流程负责人推动闭环', '回执确认只需一次；严重漏洞同时启动专项群'],
-              ['5 关闭复核', '平台管理员', '三维度齐备后填写说明并关闭', '关闭后不能再提交/修改回执'],
+              ['5 关闭复核', '平台管理员', '全部维度确认后填写说明并关闭', '关闭后不能再提交/修改回执'],
             ].map(([n, w, d, r]) => (
               <tr key={n} className="align-top">
                 <td className="py-2 pr-3 font-medium text-indigo-700">{n}</td>
@@ -146,6 +146,6 @@ export default function SopPage() {
       </div>
     </Section>
 
-    <p className="text-center text-xs text-gray-400 pb-4">依据《Vulnfeed 流程文档修订版 24 · 三维度回执规则（用户确认）》</p>
+    <p className="text-center text-xs text-gray-400 pb-4">VulnFeed · 安全漏洞处理流程</p>
   </div>
 }

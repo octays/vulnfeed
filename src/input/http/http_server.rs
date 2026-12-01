@@ -19,8 +19,8 @@ use crate::{
     domain::ports::VulnService,
     input::http::{
         handlers::{
-            account, feishu_apps, feishu_bridge, feishu_directory, login, plugin, receipts,
-            sec_notice, sync_data_task, tech_stack, vuln_information,
+            account, feishu_apps, feishu_bot, feishu_bridge, feishu_directory, login, plugin,
+            receipts, sec_notice, sync_data_task, tech_stack, vuln_information,
         },
         middleware::auth::AuthMiddleware,
     },
@@ -103,12 +103,22 @@ fn api_routes<S: VulnService + Send + Sync + 'static>() -> impl Endpoint {
             post(feishu_bridge::card_action::<S>::default()),
         )
         .at(
+            "/internal/feishu/message",
+            post(feishu_bridge::message::<S>::default()),
+        )
+        .at(
             "/internal/feishu/apps",
             get(feishu_bridge::apps::<S>::default()),
         )
         .nest(
             "/",
             Route::new()
+                .at(
+                    "/feishu/command-admins",
+                    get(feishu_bot::list_admins::<S>::default())
+                        .post(feishu_bot::add_admin::<S>::default())
+                        .delete(feishu_bot::delete_admin::<S>::default()),
+                )
                 .nest(
                     "/vulns",
                     Route::new()
@@ -217,11 +227,13 @@ fn api_routes<S: VulnService + Send + Sync + 'static>() -> impl Endpoint {
                         )
                         .at(
                             "/dimensions",
-                            get(receipts::list_dimensions::<S>::default()),
+                            get(receipts::list_dimensions::<S>::default())
+                                .post(receipts::create_dimension::<S>::default()),
                         )
                         .at(
                             "/dimensions/:id",
-                            put(receipts::update_dimension::<S>::default()),
+                            put(receipts::update_dimension::<S>::default())
+                                .delete(receipts::delete_dimension::<S>::default()),
                         ),
                 )
                 .nest(
@@ -531,5 +543,107 @@ mod tests {
             .unwrap();
         assert_eq!(case["response_count"], 1);
         assert_eq!(case["unsent_teams"], 1);
+        let created = api
+            .get_response(request(
+                Method::POST,
+                "/receipts/dimensions",
+                r#"{"name":"研发","owner_name":"","owner_open_id":"","enabled":true}"#,
+            ))
+            .await;
+        assert_eq!(created.status(), StatusCode::OK);
+        let created: serde_json::Value =
+            serde_json::from_str(&created.into_body().into_string().await.unwrap()).unwrap();
+        let id = created["id"].as_i64().unwrap();
+        let path = format!("/receipts/dimensions/{id}");
+        assert_eq!(
+            api.get_response(request(
+                Method::PUT,
+                &path,
+                r#"{"name":"研发团队","owner_name":"","owner_open_id":"","enabled":true}"#
+            ))
+            .await
+            .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            api.get_response(request(Method::DELETE, &path, ""))
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        let row: (String, i64, i64) =
+            sqlx::query_as("SELECT name,enabled,deleted FROM receipt_dimension WHERE id=?")
+                .bind(id)
+                .fetch_one(db.sqlx_pool())
+                .await
+                .unwrap();
+        assert_eq!(row, ("研发团队".to_string(), 0, 1));
+        let refresh: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM receipt_card_refresh WHERE task_id=1 AND revision>0",
+        )
+        .fetch_one(db.sqlx_pool())
+        .await
+        .unwrap();
+        assert_eq!(refresh, 1);
+        for (id, name) in [(1, "P 产线"), (2, "NovoOne 产线")] {
+            let body = format!(
+                r#"{{"name":"{name}","owner_name":"","owner_open_id":"","enabled":false}}"#
+            );
+            let path = format!("/receipts/dimensions/{id}");
+            let req = Request::builder()
+                .method(Method::PUT)
+                .uri(path.parse().unwrap())
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Content-Type", "application/json")
+                .body(body);
+            assert_eq!(api.get_response(req).await.status(), StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            api.get_response(request(Method::DELETE, "/receipts/dimensions/3", ""))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        let enabled: i64 = sqlx::query_scalar("SELECT enabled FROM receipt_dimension WHERE id=3")
+            .fetch_one(db.sqlx_pool())
+            .await
+            .unwrap();
+        assert_eq!(enabled, 1);
+        sqlx::query("INSERT INTO feishu_app(name,app_id,app_secret,tenant_key) VALUES('bot','cli_test','secret','tenant')")
+            .execute(db.sqlx_pool()).await.unwrap();
+        let admin = r#"{"app_id":"cli_test","open_id":"ou_admin"}"#;
+        assert_eq!(
+            api.get_response(request(Method::POST, "/feishu/command-admins", admin))
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM feishu_command_admin WHERE app_id='cli_test' AND open_id='ou_admin'")
+            .fetch_one(db.sqlx_pool()).await.unwrap();
+        assert_eq!(stored, 1);
+        assert_eq!(
+            api.get_response(request(Method::DELETE, "/feishu/command-admins", admin))
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            api.get_response(request(
+                Method::PUT,
+                "/receipts/directory/chats/1",
+                r#"{"mention_open_ids":"ou_agent","mention_names":{"ou_agent":"Novo漏洞分析助手"}}"#
+            ))
+            .await
+            .status(),
+            StatusCode::NO_CONTENT
+        );
+        let names: String = sqlx::query_scalar("SELECT mention_names FROM feishu_chat WHERE id=1")
+            .fetch_one(db.sqlx_pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&names).unwrap()["ou_agent"],
+            "Novo漏洞分析助手"
+        );
     }
 }

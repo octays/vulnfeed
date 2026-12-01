@@ -10,7 +10,7 @@ export const RECEIPT_STATUSES = {
 export const TASK_STATUSES = {
   pending: '待确认',
   in_progress: '部分确认',
-  done: '三维度齐备',
+  done: '全部维度已确认',
   // 旧三态与处置流（历史数据展示用）
   investigating: '待排查',
   unaffected: '无影响',

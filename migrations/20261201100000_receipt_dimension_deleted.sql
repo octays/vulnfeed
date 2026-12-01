@@ -1,0 +1,1 @@
+ALTER TABLE receipt_dimension ADD COLUMN deleted BOOLEAN NOT NULL DEFAULT FALSE;

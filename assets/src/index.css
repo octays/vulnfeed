@@ -1,3 +1,14 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+  body { @apply bg-slate-50 text-slate-800 antialiased; }
+  h1 { @apply tracking-tight; }
+  input:not([type='checkbox']):not([type='radio']), select, textarea { @apply border-slate-200 rounded-lg shadow-sm; }
+  input:focus, select:focus, textarea:focus { @apply outline-none ring-2 ring-indigo-200 border-indigo-400; }
+  button { @apply transition-colors; }
+  button:focus-visible, a:focus-visible { @apply outline-none ring-2 ring-indigo-400 ring-offset-2; }
+  table { @apply text-slate-700; }
+}

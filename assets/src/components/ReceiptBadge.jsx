@@ -3,7 +3,7 @@ export default function ReceiptBadge({ receipt }) {
   if (!receipt) return null
   let label, cls
   if (receipt.status !== 'open') { label = '已关闭'; cls = 'bg-green-100 text-green-800' }
-  else if (receipt.dims_total > 0 && receipt.dims_done >= receipt.dims_total) { label = '三维度齐备'; cls = 'bg-green-100 text-green-800' }
+  else if (receipt.dims_total > 0 && receipt.dims_done >= receipt.dims_total) { label = '全部维度已确认'; cls = 'bg-green-100 text-green-800' }
   else if (receipt.dims_done > 0) { label = `确认中 ${receipt.dims_done}/${receipt.dims_total}`; cls = 'bg-amber-100 text-amber-800' }
   else { label = '待回执'; cls = 'bg-amber-100 text-amber-800' }
   return (

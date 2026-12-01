@@ -413,6 +413,28 @@ impl FeishuApp {
     }
 
     /// Reply to (quote) an existing message, e.g. to surface a buried card.
+    pub async fn bot_open_id(&self) -> Result<String, FeishuAppError> {
+        let token = self.token().await?;
+        let response = self
+            .client
+            .get("https://open.feishu.cn/open-apis/bot/v3/info")
+            .bearer_auth(token)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            return Err(FeishuAppError::HttpStatus(response.status().as_u16()));
+        }
+        let body: serde_json::Value = response.json().await?;
+        if body.get("code").and_then(serde_json::Value::as_i64) != Some(0) {
+            return Err(FeishuAppError::InvalidResponse);
+        }
+        body.pointer("/bot/open_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| id.starts_with("ou_"))
+            .map(str::to_owned)
+            .ok_or(FeishuAppError::InvalidResponse)
+    }
+
     pub async fn reply_text(&self, message_id: &str, text: &str) -> Result<String, FeishuAppError> {
         if !message_id.starts_with("om_")
             || !message_id

@@ -75,14 +75,14 @@ const handleChangePassword = async (e) => {
   }, [])
 
   return (
-    <nav className="bg-white shadow">
+    <nav className="sticky top-0 z-40 bg-white/95 border-b border-slate-200 backdrop-blur shadow-sm">
       <div className="px-4 mx-auto max-w-7xl sm:px-6 lg:px-8">
         <div className="flex justify-between h-16">
-          <div className="flex">
+          <div className="flex min-w-0 flex-1">
             <div className="flex items-center flex-shrink-0">
-              <span className="text-xl font-bold text-indigo-600">VulnFeed</span>
+              <span className="text-xl font-bold tracking-tight text-indigo-700">VulnFeed<span className="ml-2 text-xs font-normal text-slate-400">安全工作台</span></span>
             </div>
-            <div className="hidden sm:ml-6 sm:flex sm:space-x-8">
+            <div className="ml-4 sm:ml-6 flex space-x-6 whitespace-nowrap overflow-x-auto">
               <Link
                 to="/vulns"
                 className={`${
@@ -152,7 +152,7 @@ const handleChangePassword = async (e) => {
             </div>
           </div>
           {isAuthenticated ? (
-            <div className="hidden sm:ml-6 sm:flex sm:items-center">
+            <div className="ml-6 flex items-center">
               <div className="relative ml-3">
                 <div>
                   <button

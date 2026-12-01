@@ -38,8 +38,8 @@ export default function ReceiptCaseModal({ caseId, onClose, onChanged }) {
     a.href = url; a.download = `确认单-${caseId}.csv`; a.click(); URL.revokeObjectURL(url)
   })
 
-  return <div className="fixed inset-0 z-50 bg-black/50 p-4 overflow-y-auto" onClick={onClose}>
-    <section className="max-w-4xl mx-auto my-8 p-5 space-y-3 bg-white rounded shadow" onClick={e => e.stopPropagation()}>
+  return <div className="fixed inset-0 z-50 bg-slate-950/50 p-4 overflow-y-auto backdrop-blur-sm" onClick={onClose}>
+    <section className="max-w-4xl mx-auto my-4 sm:my-8 p-5 sm:p-7 space-y-4 bg-white rounded-2xl shadow-2xl" role="dialog" aria-modal="true" aria-label="影响确认详情" onClick={e => e.stopPropagation()}>
       <div className="flex items-start justify-between gap-3">
         <h2 className="text-lg font-semibold">#{caseId} {detail ? `${detail.title} — ${TASK_STATUSES[detail.status] || detail.status}` : '加载中…'}</h2>
         <button className="px-2 py-1 text-gray-500 border rounded hover:text-gray-700" onClick={onClose}>关闭 ✕</button>
@@ -60,7 +60,7 @@ export default function ReceiptCaseModal({ caseId, onClose, onChanged }) {
         <h3 className="font-medium">处置与关闭记录</h3>
         {detail.admin_events.map((e, i) => <p key={i}>{localDateTime(e.created_at)} · 管理员 #{e.admin_user_id} · {TASK_STATUSES[e.old_status] || e.old_status} → {TASK_STATUSES[e.status] || e.status}：{e.details}</p>)}
         {detail.status === 'open' && <div className="space-y-1">
-          <p className="text-xs text-gray-500">三个维度（P 产线 / NovoOne 产线 / 运维）全部完成回执后才能关闭；关闭后不能再提交或修改回执。</p>
+          <p className="text-xs text-gray-500">所有启用的维度完成回执后才能关闭；关闭后不能再提交或修改回执。</p>
           <div className="flex gap-2"><input className={input} placeholder="填写关闭说明" value={closeNote} onChange={e => setCloseNote(e.target.value)} /><button className={button} disabled={busy || !closeNote.trim()} onClick={() => run(async () => { await api.post(`/receipts/cases/${caseId}/close`, { details: closeNote }); setCloseNote('') })}>关闭确认单</button></div>
         </div>}
         <button className="text-indigo-700" onClick={() => run(() => Promise.resolve())}>刷新回执</button> <button className="text-indigo-700" disabled={busy} onClick={exportCsv}>导出回执 CSV</button>
