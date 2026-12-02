@@ -80,9 +80,17 @@ pub async fn card_action<S: VulnService + Send + Sync + 'static>(
     authenticate(req, &state.config)?;
     let task_id = callback.event.action.value.task_id;
     let operator = callback.event.operator.open_id.clone();
+    let app_id = callback.header.app_id.clone();
+    let chat_id = callback.event.context.open_chat_id.clone();
     match feishu_receipts::handle_action(&state.db.orm(), callback).await {
         Ok(action) => {
-            let card = match feishu_receipts::submitted_card(&state.db.orm(), task_id).await {
+            let card = match async {
+                let db = state.db.orm();
+                let card = feishu_receipts::submitted_card(&db, task_id).await?;
+                feishu_receipts::card_for_chat(&db, &card, &app_id, &chat_id).await
+            }
+            .await
+            {
                 Ok(card) => Some(json!({"type":"raw", "data":card})),
                 Err(e) => {
                     log::error!("Failed to build submitted card for task {task_id}: {e}");

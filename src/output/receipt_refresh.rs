@@ -6,7 +6,7 @@ use sea_orm::{
 
 use crate::output::{
     db::entities::feishu_app,
-    feishu_receipts::{strip_table, submitted_card},
+    feishu_receipts::{card_for_chat, strip_table, submitted_card},
     push::feishu_app::{FeishuApp, FeishuAppError},
 };
 
@@ -81,6 +81,9 @@ async fn refresh_one(db: &DatabaseConnection, task_id: i64) -> Result<(), String
             .try_get("", "chat_id")
             .map_err(|e| format!("{e}"))?;
         let delivery_app: String = delivery.try_get("", "app_id").map_err(|e| format!("{e}"))?;
+        let card = card_for_chat(db, &card, &delivery_app, &chat)
+            .await
+            .map_err(|e| e.to_string())?;
         let settings = feishu_app::Entity::find()
             .filter(feishu_app::Column::AppId.eq(&delivery_app))
             .filter(feishu_app::Column::Enabled.eq(true))

@@ -354,6 +354,34 @@ pub fn merge_mentions(owners: &str, group: &str) -> String {
     ids.join(",")
 }
 
+/// Decorate a card for one app and chat, using the same mention settings on
+/// initial delivery, card callbacks, and subsequent refreshes.
+pub async fn card_for_chat(
+    db: &sea_orm::DatabaseConnection,
+    card: &Value,
+    app_id: &str,
+    chat_id: &str,
+) -> Result<Value, DbErr> {
+    let owners = db.query_all(Statement::from_string(DatabaseBackend::Sqlite,
+        "SELECT owner_open_id FROM receipt_dimension WHERE enabled=1 AND owner_open_id LIKE 'ou_%' ORDER BY sort,id")).await?
+        .into_iter().map(|row| row.try_get::<String>("", "owner_open_id")).collect::<Result<Vec<_>, _>>()?.join(",");
+    let group = db.query_one(Statement::from_sql_and_values(DatabaseBackend::Sqlite,
+        "SELECT c.mention_open_ids,c.mention_names FROM feishu_chat c JOIN feishu_app a ON a.id=c.app_id WHERE a.app_id=? AND c.chat_id=? LIMIT 1",
+        [app_id.into(), chat_id.into()])).await?;
+    let (ids, names) = match group {
+        Some(row) => (
+            row.try_get::<String>("", "mention_open_ids")?,
+            row.try_get::<String>("", "mention_names")?,
+        ),
+        None => (String::new(), String::new()),
+    };
+    Ok(with_named_mentions(
+        card,
+        &merge_mentions(&owners, &ids),
+        &names,
+    ))
+}
+
 /// Build the shared-card view from committed state, never from untrusted form values.
 pub async fn submitted_card(
     db: &sea_orm::DatabaseConnection,
@@ -1294,4 +1322,42 @@ mod tests {
                 .any(|item| item["tag"] == "form")
         );
     }
+}
+#[cfg(test)]
+#[tokio::test]
+async fn refreshed_cards_keep_mentions_scoped_to_the_correct_chat() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    for sql in [
+        "INSERT INTO feishu_app(id,name,app_id,app_secret,tenant_key) VALUES(1,'app','cli_one','secret','tenant')",
+        "INSERT INTO feishu_chat(app_id,tenant_key,chat_id,name,mention_open_ids,mention_names) VALUES(1,'tenant','oc_one','one','ou_first', '{\"ou_first\":\"助手一\"}'),(1,'tenant','oc_two','two','ou_second', '{\"ou_second\":\"助手二\"}')",
+        "UPDATE receipt_dimension SET owner_open_id='ou_owner' WHERE slug='p'",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let db = sea_orm::SqlxSqliteConnector::from_sqlx_sqlite_pool(pool);
+    let card = json!({"body":{"elements":[{"tag":"markdown","content":"内容"}]}});
+    let first = card_for_chat(&db, &card, "cli_one", "oc_one")
+        .await
+        .unwrap()
+        .to_string();
+    let second = card_for_chat(&db, &card, "cli_one", "oc_two")
+        .await
+        .unwrap()
+        .to_string();
+    assert!(first.contains("ou_owner") && first.contains("ou_first") && first.contains("助手一"));
+    assert!(!first.contains("ou_second"));
+    assert!(
+        second.contains("ou_owner") && second.contains("ou_second") && second.contains("助手二")
+    );
+    assert!(!second.contains("ou_first"));
+    assert!(
+        strip_table(&serde_json::from_str(&first).unwrap())
+            .to_string()
+            .contains("助手一")
+    );
 }

@@ -448,36 +448,19 @@ pub async fn deliver_task(
         .and_then(|row| row.try_get::<String>("", "stacks").ok())
         .unwrap_or_default();
     let card = submitted_card(&orm, id).await.map_err(orm_error)?;
-    // Include group-specific recipients alongside dimension owners.
-    let dimension_mentions: String = orm
-        .query_all(Statement::from_string(
-            DatabaseBackend::Sqlite,
-            "SELECT owner_open_id FROM receipt_dimension WHERE enabled=1 AND owner_open_id LIKE 'ou_%' ORDER BY sort,id",
-        ))
-        .await
-        .map_err(orm_error)?
-        .iter()
-        .filter_map(|row| row.try_get::<String>("", "owner_open_id").ok())
-        .collect::<Vec<_>>()
-        .join(",");
     let mut sent = Vec::new();
     let mut failed = Vec::new();
     for group in chats {
         let chat: String = group.try_get("", "chat_id").map_err(orm_error)?;
-        let configured = group
-            .try_get::<String>("", "mention_open_ids")
-            .unwrap_or_default();
-        let mentions =
-            crate::output::feishu_receipts::merge_mentions(&dimension_mentions, &configured);
-        let names: String = group.try_get("", "mention_names").unwrap_or_default();
-        let chat_card =
-            crate::output::feishu_receipts::with_named_mentions(&card, &mentions, &names);
         let chat_stacks: String = group.try_get("", "stacks").map_err(orm_error)?;
         if !crate::output::stacks::stacks_allow(&chat_stacks, &item_stacks) {
             log::info!("chat {chat} not subscribed to stacks '{item_stacks}'; skipped");
             continue;
         }
         let app_id: String = group.try_get("", "app_id").map_err(orm_error)?;
+        let chat_card = crate::output::feishu_receipts::card_for_chat(&orm, &card, &app_id, &chat)
+            .await
+            .map_err(orm_error)?;
         let tenant: String = group.try_get("", "tenant_key").map_err(orm_error)?;
         let app_secret: String = group.try_get("", "app_secret").map_err(orm_error)?;
         let client = match FeishuApp::new(app_id.clone(), app_secret) {
